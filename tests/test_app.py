@@ -1689,6 +1689,27 @@ async def test_run_cancelled_pinned_version_confirmation_does_not_run_docker(
     assert calls == []
 
 
+async def test_configuration_tab_introspects_with_the_projects_pinned_image(
+    user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
+    monkeypatch.setattr(docker_client, "read_pinned_version", lambda *a, **k: "2.17.0")
+    images: list[str] = []
+
+    def fake_introspect(project_dir: Path, config_filename: str = "config.toml", image: str = "") -> dict:
+        images.append(image)
+        return {}
+
+    monkeypatch.setattr(docker_client, "introspect_config_steps", fake_introspect)
+    _write_config_with_a_step(tmp_path)
+
+    await user.open("/")
+    user.find(ui.input).elements.pop().value = str(tmp_path)
+    await asyncio.sleep(0.5)
+
+    assert images == ["ghcr.io/sintef/pyopia:v2.17.0"]
+
+
 async def test_run_substitutes_nearest_version_when_pinned_is_no_longer_available(
     user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

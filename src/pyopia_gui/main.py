@@ -804,6 +804,15 @@ def index() -> None:
                 return docker_client.image_for_version(suggested)
         return docker_client.image_for_version(pinned)
 
+    async def pinned_image(project_dir: Path) -> str:
+        """The image for read-only introspection and thumbnails of `project_dir`: its pinned
+        version, else the one chosen for it this session, else the default. Never prompts
+        (these run from background tasks, where a dialog can't be shown), so a version that's
+        no longer published just fails like any other Docker error - see image_for_existing_project
+        for the prompting version."""
+        pinned = await nicegui_run.io_bound(docker_client.read_pinned_version, project_dir)
+        return docker_client.image_for_version(pinned or chosen_versions_this_session.get(str(project_dir)))
+
     async def refresh_results(project_dir: Path) -> None:
         """(Re)build the Results tab's content from whatever's currently on disk."""
         results_container.clear()
@@ -1273,8 +1282,9 @@ def index() -> None:
             all_steps_by_name = {**steps, **disabled_steps}
 
             async def load_steps() -> None:
+                image = await pinned_image(project_dir)
                 schema, pinned, available = await asyncio.gather(
-                    nicegui_run.io_bound(docker_client.introspect_config_steps, project_dir),
+                    nicegui_run.io_bound(docker_client.introspect_config_steps, project_dir, image=image),
                     nicegui_run.io_bound(docker_client.read_pinned_version, project_dir),
                     nicegui_run.io_bound(docker_client.list_available_versions),
                 )
@@ -1730,8 +1740,9 @@ def index() -> None:
                     progress_label.set_text(f"Converting raw image 0 of {len(to_convert)}…")
                     progress_bar.visible = True
                     progress_label.visible = True
+                    image = await pinned_image(project_dir)
                     await docker_client.generate_thumbnails(
-                        project_dir, to_convert, on_progress=update_progress, on_image_done=update_cell
+                        project_dir, to_convert, image=image, on_progress=update_progress, on_image_done=update_cell
                     )
                     progress_bar.visible = False
                     progress_label.visible = False
