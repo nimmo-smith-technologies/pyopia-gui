@@ -683,9 +683,15 @@ def load_config(project_dir: Path, config_filename: str = "config.toml") -> dict
 
 
 def write_config(project_dir: Path, config: dict, config_filename: str = "config.toml") -> None:
-    """Write `config` back to the project's config file, overwriting whatever's there."""
-    with (project_dir / config_filename).open("wb") as f:
-        tomli_w.dump(config, f)
+    """Write `config` back to the project's config file, overwriting whatever's there.
+
+    Serialised first and swapped in with `os.replace`, so a value TOML can't hold, a full
+    disk or a crash leaves the existing file untouched rather than empty.
+    """
+    path = project_dir / config_filename
+    temp_path = path.with_name(path.name + ".tmp")
+    temp_path.write_text(tomli_w.dumps(config), encoding="utf-8", newline="\n")
+    os.replace(temp_path, path)
 
 
 def write_size_distribution_csv(csv_path: str, dias, number_distribution) -> None:

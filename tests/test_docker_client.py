@@ -809,6 +809,16 @@ def test_resolve_pipeline_class_imports_and_returns_the_named_class() -> None:
     assert docker_client.resolve_pipeline_class("pathlib.PurePosixPath") is __import__("pathlib").PurePosixPath
 
 
+def test_write_config_leaves_the_existing_file_untouched_when_it_cannot_be_serialised(tmp_path: Path) -> None:
+    (tmp_path / "config.toml").write_text("[general]\nraw_files = 'a/*.silc'\n")
+
+    with pytest.raises(TypeError):
+        docker_client.write_config(tmp_path, {"general": {"raw_files": None}})
+
+    assert docker_client.load_config(tmp_path) == {"general": {"raw_files": "a/*.silc"}}
+    assert [p.name for p in tmp_path.iterdir()] == ["config.toml"]
+
+
 def test_thumbnail_path_serves_browser_viewable_extensions_directly(tmp_path: Path) -> None:
     raw_path = tmp_path / "images" / "frame.png"
 
