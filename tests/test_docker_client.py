@@ -830,7 +830,14 @@ def test_thumbnail_path_uses_cache_folder_for_other_extensions(tmp_path: Path) -
 
     result = docker_client.thumbnail_path(tmp_path, raw_path)
 
-    assert result == tmp_path / docker_client.THUMBNAIL_DIR_NAME / "frame.png"
+    assert result == tmp_path / docker_client.THUMBNAIL_DIR_NAME / "images__frame.png"
+
+
+def test_thumbnail_path_differs_for_same_named_files_in_different_folders(tmp_path: Path) -> None:
+    first = docker_client.thumbnail_path(tmp_path, tmp_path / "day1" / "0001.pgm")
+    second = docker_client.thumbnail_path(tmp_path, tmp_path / "day2" / "0001.pgm")
+
+    assert first != second
 
 
 async def test_generate_thumbnails_skips_docker_entirely_for_browser_viewable_files(

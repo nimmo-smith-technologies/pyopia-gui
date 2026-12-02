@@ -1395,7 +1395,14 @@ def thumbnail_path(project_dir: Path, raw_path: Path) -> Path:
     """
     if raw_path.suffix.lower() in _BROWSER_VIEWABLE_EXTENSIONS:
         return raw_path
-    return project_dir / THUMBNAIL_DIR_NAME / f"{raw_path.stem}.png"
+    return project_dir / THUMBNAIL_DIR_NAME / _thumbnail_filename(project_dir, raw_path)
+
+
+def _thumbnail_filename(project_dir: Path, raw_path: Path) -> str:
+    """The cached preview's file name: the raw file's path under `project_dir` with its folder
+    separators turned into "__", so same-named files in different folders (`day1/0001.pgm`,
+    `day2/0001.pgm`) each get their own preview."""
+    return "__".join(raw_path.relative_to(project_dir).with_suffix(".png").parts)
 
 
 # Runs inside the project's own pinned PyOPIA image - loads each raw file the same way
@@ -1491,7 +1498,7 @@ async def generate_thumbnails(
             # components, which would otherwise land in a Linux container path unchanged
             # and never match the real /workspace/... path the container itself reports back.
             f"{_CONTAINER_WORKDIR}/{p.relative_to(project_dir).as_posix()}",
-            f"{_CONTAINER_WORKDIR}/{THUMBNAIL_DIR_NAME}/{p.stem}.png",
+            f"{_CONTAINER_WORKDIR}/{THUMBNAIL_DIR_NAME}/{_thumbnail_filename(project_dir, p)}",
         )
         for p in to_convert
     ]
