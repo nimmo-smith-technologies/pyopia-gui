@@ -1990,6 +1990,68 @@ async def test_config_tab_shows_introspected_step_fields_with_descriptions(
     await user.should_see("threshold for segmentation")
 
 
+_ACCURATE = "pyopia.background.CorrectBackgroundAccurate"
+_CENTRED = "pyopia.background.CorrectBackgroundCentred"
+
+
+def _background_schema() -> dict:
+    accurate = {
+        "pipeline_class": _ACCURATE,
+        "summary": "Moving average background.",
+        "fields": [
+            {"name": "bgshift_function", "current_value": "accurate", "has_default": True, "default": "pass"},
+            {"name": "average_window", "current_value": 10, "has_default": True, "default": 1},
+        ],
+    }
+    centred = {
+        "pipeline_class": _CENTRED,
+        "summary": "Background from the neighbouring files.",
+        "fields": [
+            {"name": "load_function", "current_value": None, "has_default": False, "default": None},
+            {"name": "average_window", "current_value": None, "has_default": True, "default": 5},
+        ],
+    }
+    for info in (accurate, centred):
+        for field in info["fields"]:
+            field.setdefault("description", "")
+    return {
+        "steps": {"correctbackground": accurate},
+        "alternatives": {"correctbackground": {_ACCURATE: accurate, _CENTRED: centred}},
+    }
+
+
+async def test_background_step_can_be_switched_to_another_class_and_saved(
+    user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
+    monkeypatch.setattr(docker_client, "introspect_config_steps", lambda *a, **k: _background_schema())
+    tmp_path.joinpath("config.toml").write_text(
+        '[general]\nraw_files = "images/*.silc"\npixel_size = 24\n\n'
+        f'[steps.correctbackground]\npipeline_class = "{_ACCURATE}"\nbgshift_function = "accurate"\n'
+        "average_window = 10\n\n"
+        '[steps.output]\npipeline_class = "pyopia.io.StatsToDisc"\noutput_datafile = "processed/demo"\n'
+    )
+
+    await user.open("/")
+    folder_input = user.find(ui.input).elements.pop()
+    folder_input.value = str(tmp_path)
+    await user.should_see("Moving average background.")
+
+    user.find(kind=ui.select, content="class").elements.pop().set_value(_CENTRED)
+    await user.should_see("Background from the neighbouring files.")
+    user.find(kind=ui.input, content="load_function").elements.pop().set_value("pyopia.instrument.holo.load_image")
+    user.find(kind=ui.button, content="Save changes").click()
+    await asyncio.sleep(0.2)
+
+    # The old class's parameters are gone; the new class's defaults and the typed value are in.
+    saved = tomllib.loads(tmp_path.joinpath("config.toml").read_text())["steps"]["correctbackground"]
+    assert saved == {
+        "pipeline_class": _CENTRED,
+        "load_function": "pyopia.instrument.holo.load_image",
+        "average_window": 5,
+    }
+
+
 async def test_saving_a_string_field_still_works_when_introspection_fails(
     user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -17,6 +17,7 @@ from pathlib import Path
 import tomli_w
 from nicegui import background_tasks, ui
 from nicegui import run as nicegui_run
+from nicegui.events import ValueChangeEventArguments
 
 from pyopia_gui import __version__, docker_client, run_lock, version_check
 
@@ -1318,56 +1319,90 @@ def index() -> None:
                 steps_spinner.visible = False
                 active_schema = schema.get("steps", {}) if schema else {}
                 disabled_schema = schema.get("steps_disabled", {}) if schema else {}
+                alternatives = schema.get("alternatives", {}) if schema else {}
 
                 def render_step(step_name: str, step: dict, info: dict, *, enabled: bool) -> None:
                     can_toggle = step_name in _ORDER_INSENSITIVE_STEP_NAMES
                     if can_toggle:
                         switch = track(ui.switch("Enable this step", value=enabled))
                         step_enabled[step_name] = switch
-                    step_schema_fields[step_name] = info.get("fields", [])
-                    caption = step["pipeline_class"] if enabled else f"{step['pipeline_class']} (disabled)"
-                    expansion = ui.expansion(step_name, caption=caption).classes("w-full border rounded")
+                    expansion = ui.expansion(step_name).classes("w-full border rounded")
                     if not enabled:
                         expansion.classes("opacity-50")
+                    options = alternatives.get(step_name, {})
+                    class_names = {name: name.rsplit(".", 1)[-1] for name in options}
+                    class_names.setdefault(step["pipeline_class"], step["pipeline_class"].rsplit(".", 1)[-1])
+                    loaded = {step["pipeline_class"]: (step, info)}
+
+                    def on_class_change(event: ValueChangeEventArguments) -> None:
+                        # Back to the class the file has: its saved values return. Any other class
+                        # starts from its own defaults, so the old class's parameters don't carry over.
+                        new_step, new_info = loaded.get(event.value) or (
+                            {"pipeline_class": event.value},
+                            options[event.value],
+                        )
+                        fill(new_step, new_info)
+                        mark_dirty()
+
+                    def fill(step: dict, info: dict) -> None:
+                        step_schema_fields[step_name] = info.get("fields", [])
+                        all_steps_by_name[step_name] = step
+                        caption = step["pipeline_class"] if enabled else f"{step['pipeline_class']} (disabled)"
+                        expansion.props["caption"] = caption
+                        body.clear()
+                        fields = step_inputs[step_name] = {}
+                        with body:
+                            if info.get("summary"):
+                                ui.label(info["summary"]).classes("text-sm text-gray-600")
+                            if docs_url := docker_client.docs_url(step["pipeline_class"]):
+                                ui.link("Documentation", docs_url, new_tab=True).classes("text-sm")
+                            if "fields" in info:
+                                if not info["fields"]:
+                                    ui.label("No configurable options for this step.").classes("text-xs text-gray-500")
+                                for field in info["fields"]:
+                                    name = field["name"]
+                                    current = field["current_value"]
+                                    value = current if current is not None else field["default"]
+                                    with ui.column().classes("w-full gap-0"):
+                                        if isinstance(value, bool):
+                                            element = ui.checkbox(name, value=value)
+                                        elif isinstance(value, int | float):
+                                            element = ui.number(name, value=value).classes("w-full")
+                                        elif isinstance(value, str) or value is None:
+                                            element = ui.input(name, value=value or "").classes("w-full")
+                                        else:
+                                            element = ui.input(name, value=_text_from_toml_value(value)).classes(
+                                                "w-full"
+                                            )
+                                            value = "raw"
+                                        if field["description"]:
+                                            ui.label(field["description"]).classes("text-xs text-gray-500")
+                                    track(element)
+                                    fields[name] = (element, type(value) if value != "raw" else "raw")
+                            else:
+                                # Introspection failed for this step - fall back to bare
+                                # key/value text editing rather than blocking the whole tab.
+                                if "error" in info:
+                                    ui.label(f"Couldn't introspect this step: {info['error']}").classes(
+                                        "text-xs text-red"
+                                    )
+                                for name, current in step.items():
+                                    if name == "pipeline_class":
+                                        continue
+                                    # Always TOML-literal text (strings quoted), since "raw" fields are
+                                    # parsed back as TOML on save.
+                                    shown = _text_from_toml_value(current)
+                                    fields[name] = (track(ui.input(name, value=shown).classes("w-full")), "raw")
+
+                    # The class-specific part (description, parameters) has its own container, so
+                    # switching a step's class rebuilds just that, and nothing else on the tab.
                     with expansion:
-                        if info.get("summary"):
-                            ui.label(info["summary"]).classes("text-sm text-gray-600")
-                        if docs_url := docker_client.docs_url(step["pipeline_class"]):
-                            ui.link("Documentation", docs_url, new_tab=True).classes("text-sm")
-                        fields = step_inputs.setdefault(step_name, {})
-                        if "fields" in info:
-                            if not info["fields"]:
-                                ui.label("No configurable options for this step.").classes("text-xs text-gray-500")
-                            for field in info["fields"]:
-                                name = field["name"]
-                                current = field["current_value"]
-                                value = current if current is not None else field["default"]
-                                with ui.column().classes("w-full gap-0"):
-                                    if isinstance(value, bool):
-                                        element = ui.checkbox(name, value=value)
-                                    elif isinstance(value, int | float):
-                                        element = ui.number(name, value=value).classes("w-full")
-                                    elif isinstance(value, str) or value is None:
-                                        element = ui.input(name, value=value or "").classes("w-full")
-                                    else:
-                                        element = ui.input(name, value=_text_from_toml_value(value)).classes("w-full")
-                                        value = "raw"
-                                    if field["description"]:
-                                        ui.label(field["description"]).classes("text-xs text-gray-500")
-                                track(element)
-                                fields[name] = (element, type(value) if value != "raw" else "raw")
-                        else:
-                            # Introspection failed for this step - fall back to bare
-                            # key/value text editing rather than blocking the whole tab.
-                            if "error" in info:
-                                ui.label(f"Couldn't introspect this step: {info['error']}").classes("text-xs text-red")
-                            for name, current in step.items():
-                                if name == "pipeline_class":
-                                    continue
-                                # Always TOML-literal text (strings quoted), since "raw" fields are
-                                # parsed back as TOML on save.
-                                shown = _text_from_toml_value(current)
-                                fields[name] = (track(ui.input(name, value=shown).classes("w-full")), "raw")
+                        if step_name in docker_client.SWITCHABLE_STEPS and len(class_names) > 1:
+                            ui.select(
+                                class_names, value=step["pipeline_class"], label="class", on_change=on_class_change
+                            )
+                        body = ui.column().classes("w-full gap-0")
+                    fill(step, info)
 
                 with steps_column:
                     if docs_note:

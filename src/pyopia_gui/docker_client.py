@@ -1128,6 +1128,12 @@ exec(_DOCSTRING_SUMMARY_SRC)  # noqa: S102 - see comment above
 # PyOPIA's step classes to keep in sync.
 # Everything below `parse_numpydoc_params` has to be stdlib-only: this only has whatever's
 # already installed in PyOPIA's own image to work with, not pyopia-gui's own dependencies.
+# The only step the Configuration tab lets you switch to another class: PyOPIA's background
+# correction has real alternatives in one module (accurate / centred / none). Other steps are
+# consecutive stages of one pipeline, so the classes next to each other in a module aren't
+# interchangeable - there's no way to tell which are from PyOPIA itself.
+SWITCHABLE_STEPS = ("correctbackground",)
+
 _INTROSPECT_STEPS_SCRIPT = f"""
 import importlib, inspect, json, re, sys, tomllib
 
@@ -1144,6 +1150,28 @@ def jsonable(value):
         return str(value)
     return value
 
+def introspect_step(pipeline_class, step):
+    try:
+        cls = resolve_pipeline_class(pipeline_class)
+        doc = inspect.getdoc(cls)
+        descriptions = parse_numpydoc_params(doc)
+        summary = docstring_summary(doc)
+        fields = []
+        for name, param in inspect.signature(cls.__init__).parameters.items():
+            if name == "self" or param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
+                continue
+            has_default = param.default is not inspect.Parameter.empty
+            fields.append({{
+                "name": name,
+                "current_value": jsonable(step.get(name)),
+                "has_default": has_default,
+                "default": jsonable(param.default) if has_default else None,
+                "description": descriptions.get(name, ""),
+            }})
+        return {{"pipeline_class": pipeline_class, "summary": summary, "fields": fields}}
+    except Exception as e:
+        return {{"pipeline_class": pipeline_class, "error": f"{{type(e).__name__}}: {{e}}"}}
+
 with open(sys.argv[1], "rb") as f:
     config = tomllib.load(f)
 
@@ -1151,33 +1179,38 @@ def introspect_table(table):
     table_result = {{}}
     for step_name, step in (table or {{}}).items():
         pipeline_class = step.get("pipeline_class") if isinstance(step, dict) else None
-        if not pipeline_class:
-            continue
-        try:
-            cls = resolve_pipeline_class(pipeline_class)
-            doc = inspect.getdoc(cls)
-            descriptions = parse_numpydoc_params(doc)
-            summary = docstring_summary(doc)
-            fields = []
-            for name, param in inspect.signature(cls.__init__).parameters.items():
-                if name == "self" or param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
-                    continue
-                has_default = param.default is not inspect.Parameter.empty
-                fields.append({{
-                    "name": name,
-                    "current_value": jsonable(step.get(name)),
-                    "has_default": has_default,
-                    "default": jsonable(param.default) if has_default else None,
-                    "description": descriptions.get(name, ""),
-                }})
-            table_result[step_name] = {{"pipeline_class": pipeline_class, "summary": summary, "fields": fields}}
-        except Exception as e:
-            table_result[step_name] = {{"pipeline_class": pipeline_class, "error": f"{{type(e).__name__}}: {{e}}"}}
+        if pipeline_class:
+            table_result[step_name] = introspect_step(pipeline_class, step)
     return table_result
+
+# The step classes a switchable step could be swapped for: the classes of its current
+# class's module that are pipeline steps (their __call__ takes `data`), with their own
+# parameters and defaults.
+def alternatives_for(table):
+    result = {{}}
+    for step_name in {list(SWITCHABLE_STEPS)!r}:
+        step = (table or {{}}).get(step_name)
+        if not isinstance(step, dict) or not step.get("pipeline_class"):
+            continue
+        modulename = step["pipeline_class"].rsplit(".", 1)[0]
+        try:
+            module = importlib.import_module(modulename)
+        except Exception:
+            continue
+        found = {{}}
+        for name, cls in inspect.getmembers(module, inspect.isclass):
+            call = cls.__dict__.get("__call__")
+            if cls.__module__ != modulename or call is None:
+                continue
+            if list(inspect.signature(call).parameters)[:2] == ["self", "data"]:
+                found[f"{{modulename}}.{{name}}"] = introspect_step(f"{{modulename}}.{{name}}", {{}})
+        result[step_name] = found
+    return result
 
 result = {{
     "steps": introspect_table(config.get("steps")),
     "steps_disabled": introspect_table(config.get("steps_disabled")),
+    "alternatives": alternatives_for(config.get("steps")),
 }}
 
 print(json.dumps(result))

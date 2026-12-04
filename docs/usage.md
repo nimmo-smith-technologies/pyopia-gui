@@ -164,6 +164,12 @@ settings and one section per processing step:
   Switching a step back on and saving requires every one of its required fields to
   actually have a value - if one's still blank, **Save changes** is blocked with a
   clear message instead of producing a config that fails partway through a run.
+  The `correctbackground` step also has a **class** menu, to swap how the background
+  is built for another method the project's PyOPIA version offers (for example the
+  centred background in the pyopia-nst build). Choosing one replaces that step's
+  parameters with the new method's own defaults, and fills in nothing you haven't
+  typed - a parameter with no default, such as `load_function`, has to be entered
+  before you can save.
 
 Click **Save changes** to write your edits back to `config.toml`. **Generate default
 config…** overwrites it entirely with PyOPIA's own bare defaults for a chosen
