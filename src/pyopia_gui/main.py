@@ -1338,7 +1338,9 @@ def index() -> None:
                             for name, current in step.items():
                                 if name == "pipeline_class":
                                     continue
-                                shown = current if isinstance(current, str) else _text_from_toml_value(current)
+                                # Always TOML-literal text (strings quoted), since "raw" fields are
+                                # parsed back as TOML on save.
+                                shown = _text_from_toml_value(current)
                                 fields[name] = (track(ui.input(name, value=shown).classes("w-full")), "raw")
 
                 with steps_column:

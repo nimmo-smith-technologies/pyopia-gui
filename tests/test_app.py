@@ -1957,6 +1957,31 @@ async def test_config_tab_shows_introspected_step_fields_with_descriptions(
     await user.should_see("threshold for segmentation")
 
 
+async def test_saving_a_string_field_still_works_when_introspection_fails(
+    user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
+    monkeypatch.setattr(docker_client, "introspect_config_steps", lambda *a, **k: {})
+    tmp_path.joinpath("config.toml").write_text(
+        '[general]\nraw_files = "images/*.silc"\npixel_size = 24\n\n'
+        '[steps.correctbackground]\npipeline_class = "pyopia.background.CorrectBackgroundAccurate"\n'
+        'bgshift_function = "accurate"\n\n'
+        '[steps.output]\npipeline_class = "pyopia.io.StatsToDisc"\noutput_datafile = "processed/demo"\n'
+    )
+
+    await user.open("/")
+    folder_input = user.find(ui.input).elements.pop()
+    folder_input.value = str(tmp_path)
+
+    await user.should_see("Verify this matches your actual instrument")
+    user.find(kind=ui.button, content="Save changes").click()
+    await asyncio.sleep(0.2)
+    # A failed parse leaves config.toml untouched, so the notification is the real signal.
+    await user.should_not_see("Invalid value")
+    saved = tomllib.loads(tmp_path.joinpath("config.toml").read_text())
+    assert saved["steps"]["correctbackground"]["bgshift_function"] == "accurate"
+
+
 async def test_config_tab_falls_back_to_bare_fields_when_step_introspection_fails(
     user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
