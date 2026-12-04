@@ -85,19 +85,6 @@ def supports_recent_cli(version: str | None) -> bool:
     return version is None or _version_tuple(version) >= _version_tuple(MIN_RECENT_CLI_VERSION)
 
 
-# PyOPIA 2.19.0 replaced the `make-montage-scaled` command with `make-montage --scaled`.
-MIN_SCALED_FLAG_VERSION = "2.19.0"
-
-
-def supports_scaled_flag(version: str | None) -> bool:
-    """Whether a PyOPIA `version` builds a scaled montage with `make-montage --scaled`
-    (MIN_SCALED_FLAG_VERSION and newer) rather than the separate `make-montage-scaled` command.
-
-    As with `supports_recent_cli`, an unknown version is assumed to be current.
-    """
-    return version is None or _version_tuple(version) >= _version_tuple(MIN_SCALED_FLAG_VERSION)
-
-
 class DockerStatus(Enum):
     NOT_INSTALLED = "not_installed"
     NOT_RUNNING = "not_running"
@@ -557,74 +544,87 @@ def merge_mfdata_command(
     ]
 
 
+# Runs inside the project's PyOPIA image and does what `pyopia make-montage` does, but passes
+# PyOPIA's montage functions the options the command doesn't offer (canvas size, particle count,
+# contrast) - the same functions, with the same arguments, in every supported PyOPIA version.
+# PyOPIA warns "N of M particles could not be placed" through `logging`, so logging is switched on
+# for warnings, which puts that line in the log panel where `skipped_particles` reads it.
+_MAKE_MONTAGE_SCRIPT = r"""
+import json, logging, sys
+import matplotlib.pyplot as plt
+import pyopia.io, pyopia.plotting, pyopia.statistics
+
+logging.basicConfig(level=logging.WARNING, format="%(message)s")
+stats_path, output_path, options = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+
+xstats = pyopia.io.load_stats(stats_path)
+config = pyopia.io.steps_from_xstats(xstats)
+if options["filter"]:
+    name, low, high = options["filter"]
+    xstats = xstats.where((xstats[name] <= high) & (xstats[name] >= low))
+pixel_size = config["general"]["pixel_size"]
+roidir = config["steps"]["statextract"]["export_outputpath"]
+if options["scaled"]:
+    montage = pyopia.statistics.make_montage_scaled(
+        xstats.to_pandas(), pixel_size, roidir,
+        msize=options["msize"], rel_scale=options["rel_scale"], eyecandy=options["enhance"],
+    )
+else:
+    montage = pyopia.statistics.make_montage(
+        xstats.to_pandas(), pixel_size, roidir,
+        auto_scaler=options["particles"], msize=options["msize"], eyecandy=options["enhance"],
+    )
+pyopia.plotting.montage_plot(montage, pixel_size)
+plt.savefig(output_path, dpi=300, bbox_inches="tight")
+"""
+
+
 def make_montage_command(
     project_dir: Path,
     stats_filename: str,
     image: str = PYOPIA_IMAGE,
     output_filename: str = "montage.png",
+    *,
+    scaled: bool = False,
+    msize: int = 1024,
+    particles: int = 500,
+    rel_scale: float = 1.0,
+    enhance: bool = False,
     filter_variable: tuple[str, float, float] | None = None,
 ) -> list[str]:
-    """Build the command to create a montage from a processed STATS.nc file.
+    """Build the command to create a montage from a processed STATS.nc file, written to
+    `output_filename` inside `project_dir` (the container can only write within its mounted folder).
 
-    `filter_variable` maps directly to PyOPIA's own `make-montage --filter-variable
-    name min max` - restricts the montage to particles whose aux-data column `name`
-    (see `aux_data_columns`) falls within `[min, max]`, computed by PyOPIA itself
-    in-memory, without needing a separate filtered STATS.nc file on disk.
+    By default particles are subsampled (`particles` of them) into a square canvas of `msize`
+    pixels. With `scaled`, every particle is attempted, largest first, inside a circle: `rel_scale`
+    (0-1) is the fraction of the canvas area it covers - set it proportional to relative sample
+    size when comparing several montages, so packed density stays a fair comparison. `enhance`
+    raises the contrast of the particles. `filter_variable` is an (aux-data column, min, max)
+    restriction (see `aux_data_columns`), applied in memory with no separate filtered STATS.nc.
     """
-    command = [
-        "docker",
-        "run",
-        "--rm",
-        *_user_args(),
-        *_volume_args(project_dir),
-        *_console_args(),
-        image,
-        "make-montage",
-        stats_filename,
-        "--output-filename",
-        output_filename,
-    ]
-    if filter_variable is not None:
-        name, low, high = filter_variable
-        command += ["--filter-variable", name, str(low), str(high)]
-    return command
-
-
-def make_montage_scaled_command(
-    project_dir: Path,
-    stats_filename: str,
-    image: str = PYOPIA_IMAGE,
-    output_filename: str = "montage-scaled.png",
-    rel_scale: float = 1.0,
-) -> list[str]:
-    """Build the command to create a scaled montage from a processed STATS.nc file.
-
-    Needs PyOPIA 2.18.0+ (see `supports_recent_cli`). Unlike `make_montage_command`, every
-    particle is attempted, and `rel_scale` (0-1) is the fraction of the full canvas the
-    particles are packed into - set it proportional to relative sample size when comparing
-    several montages, so packed density stays a fair comparison. PyOPIA's 2.18.x command has
-    no aux-data filter option, so there's no `filter_variable` equivalent here.
-
-    The command depends on the PyOPIA version `image` pins - see `supports_scaled_flag`.
-    """
-    scaled_command = (
-        ["make-montage", stats_filename, "--scaled"]
-        if supports_scaled_flag(image_version(image))
-        else ["make-montage-scaled", stats_filename]
-    )
+    options = {
+        "scaled": scaled,
+        "msize": msize,
+        "particles": particles,
+        "rel_scale": rel_scale,
+        "enhance": enhance,
+        "filter": filter_variable,
+    }
     return [
         "docker",
         "run",
         "--rm",
         *_user_args(),
+        "--entrypoint",
+        "python",
         *_volume_args(project_dir),
         *_console_args(),
         image,
-        *scaled_command,
-        "--output-filename",
+        "-c",
+        _MAKE_MONTAGE_SCRIPT,
+        f"{_CONTAINER_WORKDIR}/{stats_filename}",
         output_filename,
-        "--rel-scale",
-        str(rel_scale),
+        json.dumps(options),
     ]
 
 
@@ -632,7 +632,7 @@ _SKIPPED_PARTICLES = re.compile(r"(\d+) of (\d+) particles could not be placed")
 
 
 def skipped_particles(output_lines: list[str]) -> tuple[int, int] | None:
-    """(skipped, total) from `make-montage-scaled`'s warning that some particles didn't fit
+    """(skipped, total) from PyOPIA's warning, when building a scaled montage, that some particles didn't fit
     in the canvas, or None if it didn't give one (PyOPIA only warns when some were skipped)."""
     # Whitespace is collapsed so the match still works if the console wrapped the line.
     match = _SKIPPED_PARTICLES.search(" ".join(" ".join(output_lines).split()))

@@ -237,14 +237,21 @@ PyOPIA's EcoTaxa export doesn't yet work on results processed without a classifi
 ([pyopia#443](https://github.com/SINTEF/pyopia/issues/443)): EcoTaxa itself doesn't need
 a classifier, since you classify the images there.
 
+Both montages have the same options beside their buttons, remembered with the montage
+when you reopen the project: **Canvas size** (the width and height of the image in
+pixels - a larger one fits more, or bigger, particles) and **Enhance contrast** (raises
+each particle's contrast, which helps with the pale particles of focused holograms). The
+first montage also has **Particles**, about how many particles to spread over the canvas.
+
 **Generate scaled montage** builds a different kind of montage, where the packed
 area reflects how much data there is rather than always filling the same canvas -
 useful for comparing datasets or subsets of different sizes. **Relative scale**
 (0-1) is the fraction of the canvas the particles are packed into; set it
 proportional to relative sample size when comparing several montages side by side,
-so how full each looks is a fair comparison. If some particles don't fit, a note under
-the montage says how many are missing - a larger Relative scale gives them more room. It
-needs PyOPIA 2.18.0 or newer, and can't be filtered by aux data yet.
+so how full each looks is a fair comparison. It tries every particle, largest first. If
+some don't fit, a warning under the montage says how many are missing - a larger
+Relative scale or Canvas size gives them more room. It needs PyOPIA 2.18.0 or newer.
+Both montages follow the aux-data filter above them when one is set.
 
 Further down: particle count, d50 (median particle size), and a size-distribution
 chart. PyOPIA computes these in its own container, so they appear a second or two

@@ -33,10 +33,12 @@ DEFAULT_PROJECT_DIR = Path(
     os.environ.get("PYOPIA_GUI_DEFAULT_PROJECT_DIR", str(Path.home() / "pyopia-gui-projects" / "demo"))
 )
 SCALED_MONTAGE_FILENAME = "montage-scaled.png"
-# Beside the scaled montage: the Relative scale it was made with, and how many particles
-# it couldn't fit (which PyOPIA reports only while generating it) - kept so both are still
-# shown when the project is reopened.
-SCALED_MONTAGE_INFO_FILENAME = "montage-scaled.json"
+# Every montage file the Results tab can leave in a project folder (unfiltered, and filtered by
+# aux data). Each has a .json beside it recording the options it was made with, so the controls
+# show them again when the project is reopened - the scaled montage's also holds how many particles
+# it couldn't fit, which PyOPIA reports only while generating it.
+MONTAGE_FILENAMES = ("montage.png", "montage-filtered.png", SCALED_MONTAGE_FILENAME, "montage-scaled-filtered.png")
+MONTAGE_SIZES = (512, 1024, 2048)  # canvas size in pixels; 1024 is PyOPIA's own default
 REPO_URL = "https://github.com/nimmo-smith-technologies/pyopia-gui"
 LICENSE_URL = f"{REPO_URL}/blob/main/LICENSE"
 THIRD_PARTY_LICENSES_URL = f"{REPO_URL}/blob/main/THIRD_PARTY_LICENSES.md"
@@ -151,11 +153,11 @@ def _scaled_montage_save_name(rel_scale: object) -> str:
     return f"{stem}-rel{rel_scale:.4g}".replace(".", "p") + Path(SCALED_MONTAGE_FILENAME).suffix
 
 
-def _read_scaled_montage_info(project_dir: Path) -> dict:
-    """What was recorded when the scaled montage was generated: "rel_scale", and "skipped"/"total"
-    if some particles didn't fit. Empty if nothing usable was recorded."""
+def _read_montage_info(montage_path: Path) -> dict:
+    """The options recorded beside `montage_path` when it was generated (and, for a scaled montage,
+    "skipped"/"total" if some particles didn't fit). Empty if nothing usable was recorded."""
     try:
-        data = json.loads((project_dir / SCALED_MONTAGE_INFO_FILENAME).read_text())
+        data = json.loads(montage_path.with_suffix(".json").read_text())
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -905,13 +907,38 @@ def index() -> None:
 
             montage_filename = "montage-filtered.png" if active_filter else "montage.png"
             montage_path = project_dir / montage_filename
+            montage_info = _read_montage_info(montage_path) if montage_path.is_file() else {}
             ecotaxa_filename = "ecotaxa_export-filtered.zip" if active_filter else "ecotaxa_export.zip"
             ecotaxa_path = project_dir / ecotaxa_filename
 
+            def montage_option_inputs(info: dict) -> tuple[ui.select, ui.checkbox]:
+                """The options both montages share: canvas size, and whether to raise the particles' contrast."""
+                saved_size = info.get("msize")
+                size_select = ui.select(
+                    list(MONTAGE_SIZES),
+                    value=saved_size if saved_size in MONTAGE_SIZES else 1024,
+                    label="Canvas size (px)",
+                ).classes("w-36")
+                size_select.tooltip(
+                    "The width and height of the montage image - larger fits more, or bigger, particles"
+                )
+                enhance_checkbox = ui.checkbox("Enhance contrast", value=info.get("enhance") is True)
+                enhance_checkbox.tooltip("Raise the contrast of each particle - focused holographic particles are pale")
+                return size_select, enhance_checkbox
+
             async def generate_montage() -> None:
+                particles = montage_particles_input.value
+                if particles is None or particles < 1:
+                    ui.notify("Particles must be at least 1", type="negative")
+                    return
                 image = await image_for_existing_project(project_dir)
                 if image is None:
                     return
+                options = {
+                    "msize": int(montage_size_select.value),
+                    "particles": int(particles),
+                    "enhance": montage_enhance_checkbox.value,
+                }
                 set_status("Building montage…", busy=True)
                 command = docker_client.make_montage_command(
                     project_dir,
@@ -919,9 +946,11 @@ def index() -> None:
                     image=image,
                     output_filename=montage_filename,
                     filter_variable=active_filter,
+                    **options,
                 )
                 exit_code, lines = await run_streamed_to_log(command)
                 if exit_code == 0:
+                    montage_path.with_suffix(".json").write_text(json.dumps(options))
                     set_status("Montage created", busy=False)
                     await refresh_results(project_dir)
                 else:
@@ -944,7 +973,13 @@ def index() -> None:
             if montage_path.is_file():
                 _enlargeable_image(montage_path)
                 ui.label(str(montage_path)).classes("font-mono text-xs text-gray-500 break-all")
-                with ui.row().classes("items-center gap-2"):
+            with ui.row().classes("items-center gap-2"):
+                montage_size_select, montage_enhance_checkbox = montage_option_inputs(montage_info)
+                montage_particles_input = ui.number(
+                    "Particles", value=montage_info.get("particles", 500), min=1, step=50, precision=0
+                ).classes("w-28")
+                montage_particles_input.tooltip("About how many particles to spread over the canvas")
+                if montage_path.is_file():
                     ui.button("Regenerate montage", on_click=generate_montage).tooltip(
                         "Builds a new montage - particles are placed randomly, so each one looks "
                         "different even from the same results"
@@ -952,14 +987,15 @@ def index() -> None:
                     ui.button("Save montage as…", on_click=save_montage_as).tooltip(
                         "Copy the montage image to a location of your choice"
                     )
-            else:
-                ui.button("Generate montage", on_click=generate_montage).tooltip(
-                    "Builds a montage image of the particles found, from this project's existing results"
-                    + (" matching the current filter" if active_filter else "")
-                )
+                else:
+                    ui.button("Generate montage", on_click=generate_montage).tooltip(
+                        "Builds a montage image of the particles found, from this project's existing results"
+                        + (" matching the current filter" if active_filter else "")
+                    )
 
-            scaled_montage_path = project_dir / SCALED_MONTAGE_FILENAME
-            scaled_info = _read_scaled_montage_info(project_dir) if scaled_montage_path.is_file() else {}
+            scaled_filename = "montage-scaled-filtered.png" if active_filter else SCALED_MONTAGE_FILENAME
+            scaled_montage_path = project_dir / scaled_filename
+            scaled_info = _read_montage_info(scaled_montage_path) if scaled_montage_path.is_file() else {}
 
             async def generate_scaled_montage() -> None:
                 rel_scale = scaled_rel_scale_input.value
@@ -969,21 +1005,28 @@ def index() -> None:
                 image = await image_for_existing_project(project_dir)
                 if image is None:
                     return
+                options = {
+                    "msize": int(scaled_size_select.value),
+                    "rel_scale": float(rel_scale),
+                    "enhance": scaled_enhance_checkbox.value,
+                }
                 set_status("Building scaled montage…", busy=True)
-                command = docker_client.make_montage_scaled_command(
+                command = docker_client.make_montage_command(
                     project_dir,
                     docker_client.stats_filename(project_dir),
                     image=image,
-                    output_filename=SCALED_MONTAGE_FILENAME,
-                    rel_scale=float(rel_scale),
+                    output_filename=scaled_filename,
+                    scaled=True,
+                    filter_variable=active_filter,
+                    **options,
                 )
                 exit_code, lines = await run_streamed_to_log(command)
                 if exit_code == 0:
-                    info: dict = {"rel_scale": float(rel_scale)}
+                    info: dict = dict(options)
                     skipped = docker_client.skipped_particles(lines)
                     if skipped:
                         info.update(skipped=skipped[0], total=skipped[1])
-                    (project_dir / SCALED_MONTAGE_INFO_FILENAME).write_text(json.dumps(info))
+                    scaled_montage_path.with_suffix(".json").write_text(json.dumps(info))
                     set_status("Scaled montage created", busy=False)
                     await refresh_results(project_dir)
                 else:
@@ -994,20 +1037,17 @@ def index() -> None:
                     f"A scaled montage needs PyOPIA {docker_client.MIN_RECENT_CLI_VERSION} or newer - "
                     f"this project was processed with v{pinned}."
                 ).classes("text-sm text-gray-500")
-            elif active_filter:
-                ui.label("A scaled montage can't be filtered by aux data yet - clear the filter to build one.").classes(
-                    "text-sm text-gray-500"
-                )
             else:
                 if scaled_montage_path.is_file():
                     _enlargeable_image(scaled_montage_path)
                     ui.label(str(scaled_montage_path)).classes("font-mono text-xs text-gray-500 break-all")
                     if scaled_info.get("skipped") and scaled_info.get("total"):
                         ui.label(
-                            f"{scaled_info['skipped']} of {scaled_info['total']} particles didn't fit and aren't "
-                            "shown in this montage. A larger Relative scale gives them more room."
+                            f"⚠ {scaled_info['skipped']} of {scaled_info['total']} particles didn't fit and aren't "
+                            "shown in this montage. A larger Relative scale or Canvas size gives them more room."
                         ).classes("text-sm text-amber-900 bg-amber-100 p-2 rounded max-w-2xl")
                 with ui.row().classes("items-center gap-2"):
+                    scaled_size_select, scaled_enhance_checkbox = montage_option_inputs(scaled_info)
                     scaled_rel_scale_input = ui.number(
                         "Relative scale (0-1)", value=scaled_info.get("rel_scale", 1.0), min=0.01, max=1.0, step=0.05
                     ).classes("w-44")
@@ -1029,7 +1069,9 @@ def index() -> None:
                             on_click=lambda: save_copy_as(
                                 scaled_montage_path,
                                 "scaled montage",
-                                _scaled_montage_save_name(scaled_info.get("rel_scale")),
+                                _filtered_save_name(
+                                    _scaled_montage_save_name(scaled_info.get("rel_scale")), active_filter
+                                ),
                             ),
                         ).tooltip("Copy the scaled montage image to a location of your choice")
 
@@ -2357,9 +2399,9 @@ def index() -> None:
         # now that reprocessing has produced fresh stats, that montage no longer
         # necessarily matches them. Remove it rather than leave a stale one displayed;
         # the Results tab's own "Generate montage" button makes a new one on demand.
-        (project_dir / "montage.png").unlink(missing_ok=True)
-        (project_dir / SCALED_MONTAGE_FILENAME).unlink(missing_ok=True)
-        (project_dir / SCALED_MONTAGE_INFO_FILENAME).unlink(missing_ok=True)
+        for montage_name in MONTAGE_FILENAMES:
+            (project_dir / montage_name).unlink(missing_ok=True)
+            (project_dir / montage_name).with_suffix(".json").unlink(missing_ok=True)
 
         set_status("Done", busy=False)
         await refresh_project_state()

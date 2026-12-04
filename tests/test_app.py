@@ -1442,7 +1442,7 @@ async def test_results_tab_explains_summary_stats_need_a_recent_pyopia(
     await user.should_see("Couldn't compute summary statistics: this needs PyOPIA 2.18.0 or newer")
 
 
-async def test_results_tab_generates_a_scaled_montage_with_the_chosen_relative_scale(
+async def test_results_tab_generates_a_scaled_montage_with_the_chosen_options(
     user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
@@ -1465,12 +1465,48 @@ async def test_results_tab_generates_a_scaled_montage_with_the_chosen_relative_s
     await user.should_see("Generate scaled montage")
 
     user.find(kind=ui.number, content="Relative scale (0-1)").elements.pop().set_value(0.4)
+    sorted(user.find(kind=ui.select, content="Canvas size (px)").elements, key=lambda e: e.id)[-1].set_value(512)
+    sorted(user.find(kind=ui.checkbox, content="Enhance contrast").elements, key=lambda e: e.id)[-1].set_value(True)
     user.find(kind=ui.button, content="Generate scaled montage").click()
     await asyncio.sleep(0.2)
 
-    command = next(c for c in calls if "make-montage-scaled" in c)
-    assert command[command.index("--rel-scale") + 1] == "0.4"
-    assert command[command.index("--output-filename") + 1] == "montage-scaled.png"
+    command = next(c for c in calls if json.loads(c[-1])["scaled"])
+    assert command[-2] == "montage-scaled.png"
+    options = json.loads(command[-1])
+    assert (options["rel_scale"], options["msize"], options["enhance"]) == (0.4, 512, True)
+
+
+async def test_results_tab_generates_a_montage_with_the_chosen_options(
+    user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
+    monkeypatch.setattr(docker_client, "read_pinned_version", lambda *a, **k: "2.18.0")
+    monkeypatch.setattr(docker_client, "list_available_versions", lambda **kwargs: ["2.18.0"])
+    _write_config_with_pixel_size(tmp_path)
+    (tmp_path / "processed").mkdir()
+    (tmp_path / "processed" / "demo-STATS.nc").write_bytes(b"")
+    calls: list[list[str]] = []
+
+    async def fake_run_streamed(command: list[str], on_line: Callable[[str], None]) -> int:
+        calls.append(command)
+        (tmp_path / command[-2]).write_bytes(b"a montage")
+        return 0
+
+    monkeypatch.setattr(docker_client, "run_streamed", fake_run_streamed)
+
+    await user.open("/")
+    user.find(ui.input).elements.pop().value = str(tmp_path)
+    await user.should_see("Generate montage")
+
+    user.find(kind=ui.number, content="Particles").elements.pop().set_value(120)
+    sorted(user.find(kind=ui.select, content="Canvas size (px)").elements, key=lambda e: e.id)[0].set_value(2048)
+    user.find(kind=ui.button, content="Generate montage").click()
+    await asyncio.sleep(0.2)
+
+    options = json.loads(next(c for c in calls if not json.loads(c[-1])["scaled"])[-1])
+    assert (options["particles"], options["msize"], options["enhance"]) == (120, 2048, False)
+    # The options are remembered, so the controls show them again on reopening.
+    assert json.loads((tmp_path / "montage.json").read_text()) == {"msize": 2048, "particles": 120, "enhance": False}
 
 
 async def test_results_tab_warns_when_scaled_montage_particles_were_skipped_and_remembers_it(
@@ -1485,7 +1521,7 @@ async def test_results_tab_warns_when_scaled_montage_particles_were_skipped_and_
     warn = True
 
     async def fake_run_streamed(command: list[str], on_line: Callable[[str], None]) -> int:
-        if "make-montage-scaled" in command:
+        if json.loads(command[-1])["scaled"]:
             (tmp_path / "montage-scaled.png").write_bytes(b"a montage")
             if warn:
                 on_line("33 of 53 particles could not be placed and were skipped - consider increasing msize")
@@ -1500,7 +1536,9 @@ async def test_results_tab_warns_when_scaled_montage_particles_were_skipped_and_
 
     await user.should_see("33 of 53 particles didn't fit and aren't shown in this montage")
     assert json.loads((tmp_path / "montage-scaled.json").read_text()) == {
+        "msize": 1024,
         "rel_scale": 1.0,
+        "enhance": False,
         "skipped": 33,
         "total": 53,
     }
@@ -1510,7 +1548,11 @@ async def test_results_tab_warns_when_scaled_montage_particles_were_skipped_and_
     user.find(kind=ui.number, content="Relative scale (0-1)").elements.pop().set_value(0.4)
     user.find(kind=ui.button, content="Regenerate scaled montage").click()
     await user.should_not_see("didn't fit and aren't shown")
-    assert json.loads((tmp_path / "montage-scaled.json").read_text()) == {"rel_scale": 0.4}
+    assert json.loads((tmp_path / "montage-scaled.json").read_text()) == {
+        "msize": 1024,
+        "rel_scale": 0.4,
+        "enhance": False,
+    }
 
 
 async def test_results_tab_shows_the_remembered_scale_and_skipped_particles_warning_on_reopening(
@@ -1559,7 +1601,7 @@ async def test_results_tab_refuses_an_out_of_range_relative_scale(
     await asyncio.sleep(0.2)
 
     await user.should_see("Relative scale must be greater than 0 and at most 1")
-    assert not any("make-montage-scaled" in c for c in calls)
+    assert calls == []
 
 
 async def test_results_tab_explains_a_scaled_montage_needs_a_recent_pyopia(
@@ -1640,6 +1682,13 @@ async def test_results_tab_aux_filter_narrows_particle_count_and_clears(
         )
 
     monkeypatch.setattr(docker_client, "summarize_stats", fake_summarize)
+    montage_commands: list[list[str]] = []
+
+    async def fake_run_streamed(command: list[str], on_line: Callable[[str], None]) -> int:
+        montage_commands.append(command)
+        return 0
+
+    monkeypatch.setattr(docker_client, "run_streamed", fake_run_streamed)
 
     await user.open("/")
     folder_input = user.find(ui.input).elements.pop()
@@ -1654,7 +1703,12 @@ async def test_results_tab_aux_filter_narrows_particle_count_and_clears(
 
     await user.should_see("2 particles found")
     await user.should_see("Filtered to particles with depth between 5.0 and 9.0")
-    await user.should_see("A scaled montage can't be filtered by aux data yet")
+
+    # The scaled montage is built from the same filtered particles, into its own file.
+    user.find(kind=ui.button, content="Generate scaled montage").click()
+    await asyncio.sleep(0.2)
+    assert montage_commands[-1][-2] == "montage-scaled-filtered.png"
+    assert json.loads(montage_commands[-1][-1])["filter"] == ["depth", 5.0, 9.0]
 
     user.find(kind=ui.button, content="Clear filter").click()
     await asyncio.sleep(0.2)

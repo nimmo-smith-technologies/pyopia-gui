@@ -186,36 +186,6 @@ def test_progress_text_times_the_pace_from_when_timing_began() -> None:
     assert docker_client.progress_text(3, 50, 20, already_done=1) == "Processing image 3 of 50 (6%)"
 
 
-def test_make_montage_scaled_command_uses_the_separate_command_before_2_19(tmp_path: Path) -> None:
-    command = docker_client.make_montage_scaled_command(
-        tmp_path, "processed/demo-STATS.nc", image="ghcr.io/sintef/pyopia:v2.18.0", rel_scale=0.4
-    )
-
-    assert command[-6:] == [
-        "make-montage-scaled",
-        "processed/demo-STATS.nc",
-        "--output-filename",
-        "montage-scaled.png",
-        "--rel-scale",
-        "0.4",
-    ]
-
-
-@pytest.mark.parametrize("image", ["ghcr.io/sintef/pyopia:v2.19.0", "ghcr.io/sintef/pyopia:latest"])
-def test_make_montage_scaled_command_uses_the_scaled_flag_from_2_19(tmp_path: Path, image: str) -> None:
-    command = docker_client.make_montage_scaled_command(tmp_path, "processed/demo-STATS.nc", image=image, rel_scale=0.4)
-
-    assert command[-7:] == [
-        "make-montage",
-        "processed/demo-STATS.nc",
-        "--scaled",
-        "--output-filename",
-        "montage-scaled.png",
-        "--rel-scale",
-        "0.4",
-    ]
-
-
 def test_image_version_reads_the_tag_and_ignores_floating_tags() -> None:
     assert docker_client.image_version("ghcr.io/sintef/pyopia:v2.17.0") == "2.17.0"
     assert docker_client.image_version("ghcr.io/sintef/pyopia:V2.18.0") == "2.18.0"
@@ -296,30 +266,43 @@ def test_merge_mfdata_command_handles_output_datafile_with_no_subfolder(tmp_path
     assert command[-2:] == ["merge-mfdata", "."]
 
 
-def test_make_montage_command_passes_stats_file_and_default_output_filename(tmp_path: Path) -> None:
+def test_make_montage_command_runs_the_montage_script_on_the_stats_file_with_default_options(tmp_path: Path) -> None:
     command = docker_client.make_montage_command(tmp_path, "processed/demo-STATS.nc")
 
-    assert command[-4:] == ["make-montage", "processed/demo-STATS.nc", "--output-filename", "montage.png"]
+    assert command[command.index("--entrypoint") + 1] == "python"
+    assert command[-3:-1] == ["/workspace/processed/demo-STATS.nc", "montage.png"]
+    assert json.loads(command[-1]) == {
+        "scaled": False,
+        "msize": 1024,
+        "particles": 500,
+        "rel_scale": 1.0,
+        "enhance": False,
+        "filter": None,
+    }
 
 
-def test_make_montage_command_passes_a_custom_output_filename(tmp_path: Path) -> None:
-    command = docker_client.make_montage_command(tmp_path, "processed/demo-STATS.nc", output_filename="filtered.png")
-
-    assert command[-1] == "filtered.png"
-
-
-def test_make_montage_command_omits_filter_flag_by_default(tmp_path: Path) -> None:
-    command = docker_client.make_montage_command(tmp_path, "processed/demo-STATS.nc")
-
-    assert "--filter-variable" not in command
-
-
-def test_make_montage_command_passes_filter_variable(tmp_path: Path) -> None:
+def test_make_montage_command_passes_every_option_through(tmp_path: Path) -> None:
     command = docker_client.make_montage_command(
-        tmp_path, "processed/demo-STATS.nc", filter_variable=("depth", 1.5, 10.0)
+        tmp_path,
+        "processed/demo-STATS.nc",
+        output_filename="filtered.png",
+        scaled=True,
+        msize=512,
+        particles=50,
+        rel_scale=0.4,
+        enhance=True,
+        filter_variable=("depth", 1.5, 10.0),
     )
 
-    assert command[-4:] == ["--filter-variable", "depth", "1.5", "10.0"]
+    assert command[-2] == "filtered.png"
+    assert json.loads(command[-1]) == {
+        "scaled": True,
+        "msize": 512,
+        "particles": 50,
+        "rel_scale": 0.4,
+        "enhance": True,
+        "filter": ["depth", 1.5, 10.0],
+    }
 
 
 def test_export_to_ecotaxa_command_passes_stats_and_export_filenames(tmp_path: Path) -> None:
@@ -1796,7 +1779,6 @@ async def test_a_stalled_run_stops_its_container_not_just_the_docker_command(
         lambda d: docker_client.process_command(d, image="img"),
         lambda d: docker_client.merge_mfdata_command(d, image="img"),
         lambda d: docker_client.make_montage_command(d, "processed/demo-STATS.nc", image="img"),
-        lambda d: docker_client.make_montage_scaled_command(d, "processed/demo-STATS.nc", image="img"),
         lambda d: docker_client.export_to_ecotaxa_command(d, "processed/demo-STATS.nc", "out.zip", image="img"),
     ],
 )
