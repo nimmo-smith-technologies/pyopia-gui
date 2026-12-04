@@ -20,6 +20,7 @@ from nicegui import run as nicegui_run
 from nicegui.events import ValueChangeEventArguments
 
 from pyopia_gui import __version__, docker_client, run_lock, version_check
+from pyopia_gui._logo import LOGO_DATA_URI
 
 # Overridable via env var, same pattern as docker_client.PYOPIA_IMAGE - not a
 # user-facing feature, but the only way to override this at all: NiceGUI's test
@@ -522,16 +523,35 @@ def _show_about_dialog() -> None:
     dialog.open()
 
 
+def _version_note(pinned: str | None, chosen: str | None, stats_path: str) -> str:
+    """Which PyOPIA version a project uses, and how to use a different one - for the top of the
+    Configuration tab. `pinned` is the version that produced its results, `chosen` the one picked
+    this session for a project with none yet, `stats_path` the results file that fixes the version."""
+    switch = (
+        f"To use a different version, move or delete the existing processed output ({stats_path}), "
+        "then click Run processing - you'll be asked to choose again."
+    )
+    if pinned:
+        return f"This project uses PyOPIA v{version_labels([pinned])[pinned]}. {switch}"
+    if chosen:
+        return f"This project hasn't been processed yet. It will use PyOPIA v{version_labels([chosen])[chosen]}."
+    return "This project hasn't been processed yet, and no PyOPIA version is chosen. You'll be asked to choose one."
+
+
 @ui.page("/")
 def index() -> None:
     with ui.header().classes("items-center justify-between"):
-        with ui.row().classes("items-baseline gap-2"):
-            ui.label("pyopia-gui").classes("text-2xl")
-            ui.label(f"v{__version__}").classes("text-sm text-white/70")
-            update_link = ui.link("", version_check.RELEASES_PAGE_URL, new_tab=True).classes("text-sm text-yellow-300")
-            update_link.visible = False
-            update_link.tooltip("A newer version of pyopia-gui is available - opens the Releases page")
-            background_tasks.create(_show_update_if_newer(update_link), name="version-check")
+        with ui.row().classes("items-center gap-2"):
+            ui.element("img").props(f'src="{LOGO_DATA_URI}" alt="pyopia-gui logo"').classes("w-9 h-9")
+            with ui.row().classes("items-baseline gap-2"):
+                ui.label("pyopia-gui").classes("text-2xl")
+                ui.label(f"v{__version__}").classes("text-sm text-white/70")
+                update_link = ui.link("", version_check.RELEASES_PAGE_URL, new_tab=True).classes(
+                    "text-sm text-yellow-300"
+                )
+                update_link.visible = False
+                update_link.tooltip("A newer version of pyopia-gui is available - opens the Releases page")
+                background_tasks.create(_show_update_if_newer(update_link), name="version-check")
         with ui.row().classes("items-center gap-4"):
             ui.link("About", "#").on("click.prevent", _show_about_dialog).classes("text-white")
             ui.link("View on GitHub ↗", REPO_URL, new_tab=True).classes("text-white")
@@ -803,6 +823,11 @@ def index() -> None:
             if not await _confirm_pinned_version(pinned, newest):
                 return None
             return docker_client.image_for_version(pinned)
+        return await image_for_new_project(project_dir)
+
+    async def image_for_new_project(project_dir: Path) -> str | None:
+        """The image for a project with no results yet: the version chosen for it earlier this
+        session, else the user's pick from the version picker (None if they cancel)."""
         remembered = chosen_versions_this_session.get(str(project_dir))
         if remembered:
             return docker_client.image_for_version(remembered)
@@ -1259,8 +1284,20 @@ def index() -> None:
         if config is None:
             return  # io_bound cancellation guard, same reasoning as refresh_results()
 
+        pinned = await nicegui_run.io_bound(docker_client.read_pinned_version, project_dir)
         with config_container:
             ui.label(f"Project: {project_dir}").classes("font-mono text-sm text-gray-500 break-all")
+            if "PYOPIA_GUI_DOCKER_IMAGE" in os.environ:
+                ui.label(f"PyOPIA image: {docker_client.PYOPIA_IMAGE} (set by PYOPIA_GUI_DOCKER_IMAGE)").classes(
+                    "text-sm"
+                )
+            else:
+                version_note = _version_note(
+                    pinned,
+                    chosen_versions_this_session.get(str(project_dir)),
+                    docker_client.stats_filename(project_dir),
+                )
+                ui.label(version_note).classes("text-sm")
             general = config.get("general") if isinstance(config.get("general"), dict) else {}
 
             async def generate_default_config() -> None:
@@ -1899,6 +1936,22 @@ def index() -> None:
             await refresh_explorer(project_dir)
 
     tabs.on_value_change(lambda: background_tasks.create(load_explorer_if_needed(), name="explorer-lazy-load"))
+
+    async def choose_version_when_configuration_opens(event: ValueChangeEventArguments) -> None:
+        """An unprocessed project has no version yet, and the Configuration tab shows the
+        parameters of whichever version it asks - so ask first, then rebuild the tab with it."""
+        project_dir = config_widgets_state["project_dir"]
+        if event.value != "config" or project_dir is None or "PYOPIA_GUI_DOCKER_IMAGE" in os.environ:
+            return
+        if await nicegui_run.io_bound(docker_client.read_pinned_version, project_dir):
+            return
+        if str(project_dir) in chosen_versions_this_session:
+            return
+        await image_for_new_project(project_dir)
+        if str(project_dir) in chosen_versions_this_session:
+            await refresh_config(project_dir)
+
+    tabs.on_value_change(choose_version_when_configuration_opens)
 
     async def refresh_processor_limit_if_on_process_tab() -> None:
         # The raw-file count changes with the project and with a narrowed subset (Explorer),

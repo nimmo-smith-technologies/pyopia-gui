@@ -1360,7 +1360,7 @@ async def test_results_tab_montage_opens_at_full_size_when_clicked(
 
     assert dialog.value
     # NiceGUI only serves the file under its own reload marker, so the full-size copy must use it.
-    full_size = next(e for e in user.find(kind=ui.element).elements if e.tag == "img")
+    full_size = next(e for e in dialog.descendants() if e.tag == "img")
     small_src = user.find(kind=ui.image).elements.pop().props["src"]
     assert full_size.props["src"].startswith(f"{small_src}?_nicegui_t=")
 
@@ -2153,6 +2153,36 @@ async def test_config_tab_falls_back_to_bare_fields_when_step_introspection_fail
     await user.should_see("Couldn't introspect this step")
     # Falls back to the raw key from config.toml itself, not just an error message.
     await user.should_see("threshold")
+
+
+async def test_opening_configuration_for_an_unprocessed_project_asks_for_a_version_first(
+    user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
+    monkeypatch.setattr(docker_client, "read_pinned_version", lambda *a, **k: None)
+    monkeypatch.setattr(docker_client, "list_available_versions", lambda **kwargs: ["9.16.23", "9.16.15"])
+    images: list[str] = []
+
+    def fake_introspect(project_dir: Path, config_filename: str = "config.toml", image: str = "") -> dict:
+        images.append(image)
+        return {}
+
+    monkeypatch.setattr(docker_client, "introspect_config_steps", fake_introspect)
+    _write_config_with_a_step(tmp_path)
+
+    await user.open("/")
+    folder_input = user.find(ui.input).elements.pop()
+    folder_input.value = str(tmp_path)
+    await asyncio.sleep(0.2)
+    user.find(kind=ui.tab, content="3. Configuration").click()
+    await user.should_see("Choose a PyOPIA version")
+
+    user.find(kind=ui.select, content="PyOPIA version").elements.pop().set_value("9.16.15")
+    user.find(kind=ui.button, content="Use this version").click()
+    await asyncio.sleep(0.2)
+
+    # The tab was rebuilt with the version just chosen, not the default image.
+    assert images[-1] == "ghcr.io/sintef/pyopia:v9.16.15"
 
 
 async def test_save_changes_writes_edited_value_to_config_toml(
@@ -3395,6 +3425,23 @@ async def test_depth_slider_does_not_appear_for_a_non_holo_result(
     await user.should_see("2 particle(s) found")
 
     await user.should_not_see(kind=ui.slider)
+
+
+def test_version_note_says_which_version_is_used_and_how_to_change_it() -> None:
+    from pyopia_gui.main import _version_note
+
+    pinned = _version_note("2.18.0", None, "processed/demo-STATS.nc")
+    assert pinned.startswith("This project uses PyOPIA v2.18.0.")
+    assert "move or delete the existing processed output (processed/demo-STATS.nc)" in pinned
+
+    nst = _version_note(docker_client.NST_VERSION, None, "processed/demo-STATS.nc")
+    assert f"v{docker_client.NST_VERSION} (pyopia-nst build)" in nst
+
+    # Nothing processed yet: the version is the session's choice, and there's no output to move.
+    chosen = _version_note(None, "2.18.0", "processed/demo-STATS.nc")
+    assert "will use PyOPIA v2.18.0" in chosen
+    assert "move or delete" not in chosen
+    assert "no PyOPIA version is chosen" in _version_note(None, None, "processed/demo-STATS.nc")
 
 
 @pytest.mark.parametrize(

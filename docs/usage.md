@@ -181,6 +181,14 @@ handy, and the generated config keeps the classifier step present-but-disabled
 (switch it on later from the Configuration tab once you have a model path) rather
 than generating a config that fails the moment you try to use it.
 
+If a project hasn't been processed yet, it has no PyOPIA version, and the parameters
+shown depend on which version it will use - so the first time you open the
+**Configuration** tab for such a project, you're asked to choose one (the same choice
+**Run processing** would ask for, remembered until you close the page).
+The top of the tab always says which PyOPIA version the project uses and, once it has
+results, how to switch: move or delete the existing processed output first (see
+[Choosing (and switching) a PyOPIA version](#choosing-and-switching-a-pyopia-version)).
+
 ## Previewing parameter effects on one image
 
 Changing a processing parameter and re-running the full pipeline over every raw
