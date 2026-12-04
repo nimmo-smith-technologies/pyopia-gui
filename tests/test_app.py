@@ -521,19 +521,20 @@ async def test_create_holo_example_narrows_versions_and_passes_the_instrument(
     await user.should_see("Create a new PyOPIA project here?")
 
     version_select = user.find(kind=ui.select, content="PyOPIA version").elements.pop()
-    assert version_select.options == ["2.18.0", "2.17.0"]
+    nst = docker_client.NST_VERSION
+    assert list(version_select.options) == [nst, "2.18.0", "2.17.0"]
     user.find(kind=ui.select, content="Instrument").elements.pop().set_value("holo")
-    assert version_select.options == ["2.18.0"]
+    assert list(version_select.options) == [nst, "2.18.0"]
 
     user.find(kind=ui.button, content="Create here").click()
     await asyncio.sleep(0.2)
 
     command = next(c for c in calls if "init-project" in c)
-    assert "ghcr.io/sintef/pyopia:v2.18.0" in command
+    assert docker_client.NST_IMAGE in command  # the default entry
     assert command[-2:] == ["--instrument", "holo"]
 
 
-async def test_create_holo_is_blocked_when_no_listed_version_supports_it(
+async def test_create_holo_falls_back_to_the_nst_build_when_no_listed_version_supports_it(
     user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
@@ -545,11 +546,11 @@ async def test_create_holo_is_blocked_when_no_listed_version_supports_it(
     await user.should_see("Create a new PyOPIA project here?")
 
     create_button = user.find(kind=ui.button, content="Create here").elements.pop()
+    version_select = user.find(kind=ui.select, content="PyOPIA version").elements.pop()
     user.find(kind=ui.select, content="Instrument").elements.pop().set_value("holo")
-    await user.should_see("Holographic example data needs PyOPIA 2.18.0 or newer")
-    assert not create_button.enabled
-
-    user.find(kind=ui.select, content="Instrument").elements.pop().set_value("silcam")
+    assert list(version_select.options) == [docker_client.NST_VERSION]
+    assert version_select.value == docker_client.NST_VERSION
+    await user.should_see("aren't directly comparable")
     assert create_button.enabled
 
 
@@ -936,6 +937,38 @@ async def test_run_processing_leaves_out_the_progress_file_for_an_older_pinned_v
 
     process_command = next(c for c in commands if "process" in c)
     assert "--progress-file" not in process_command
+
+
+async def test_run_processing_uses_the_nst_image_for_a_project_pinned_to_it(
+    user: User, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(docker_client, "check_docker", lambda: docker_client.DockerStatus.AVAILABLE)
+    monkeypatch.setattr(docker_client, "list_available_versions", lambda **kwargs: ["2.18.0"])
+    monkeypatch.setattr(docker_client, "read_pinned_version", lambda *a, **k: docker_client.NST_VERSION)
+    tmp_path.joinpath("config.toml").write_text(
+        '[general]\npixel_size = 24\n\n[steps.output]\noutput_datafile = "processed/demo"\nappend = true\n'
+    )
+    commands: list[list[str]] = []
+
+    async def fake_run_streamed(command: list[str], on_line: Callable[[str], None]) -> int:
+        commands.append(command)
+        if "process" in command:
+            (tmp_path / "processed").mkdir(exist_ok=True)
+            (tmp_path / "processed" / "demo-STATS.nc").write_bytes(b"")
+        return 0
+
+    monkeypatch.setattr(docker_client, "run_streamed", fake_run_streamed)
+
+    await user.open("/")
+    folder_input = user.find(ui.input).elements.pop()
+    folder_input.value = str(tmp_path)
+
+    user.find(kind=ui.button, content="Run processing").click()
+    await _click_through_pinned_version_dialog_if_shown(user)
+    await user.should_see("Done")
+
+    process_command = next(c for c in commands if "process" in c)
+    assert docker_client.NST_IMAGE in process_command
 
 
 async def test_run_processing_skips_merge_mfdata_when_output_appends_directly(

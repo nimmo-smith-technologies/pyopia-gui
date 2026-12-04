@@ -220,6 +220,11 @@ async def _confirm_generate_config(project_dir: Path, config: dict) -> tuple[boo
     }
 
 
+def version_labels(options: list[str]) -> dict[str, str]:
+    """Picker labels for PyOPIA versions, marking the pyopia-nst build."""
+    return {v: f"{v} (pyopia-nst build)" if v == docker_client.NST_VERSION else v for v in options}
+
+
 async def _confirm_create(project_dir: Path) -> tuple[bool, str | None, str]:
     """Ask the user to confirm the exact resolved path before creating anything there.
 
@@ -246,6 +251,9 @@ async def _confirm_create(project_dir: Path) -> tuple[bool, str | None, str]:
     versions: list[str] = []
     if "PYOPIA_GUI_DOCKER_IMAGE" not in os.environ:
         versions = await nicegui_run.io_bound(docker_client.list_available_versions)
+        # shortcut: offered only while the upstream list is reachable (the picker needs one), not offline
+        if versions:
+            versions = [docker_client.NST_VERSION, *versions]
 
     with ui.dialog() as dialog, ui.card():
         ui.label("Create a new PyOPIA project here?").classes("text-lg font-medium")
@@ -259,11 +267,18 @@ async def _confirm_create(project_dir: Path) -> tuple[bool, str | None, str]:
         instrument_select.tooltip("Which kind of example data to download, and the matching starting configuration")
         version_select = None
         if versions:
-            version_select = ui.select(versions, value=versions[0], label="PyOPIA version").classes("w-full")
+            version_select = ui.select(version_labels(versions), value=versions[0], label="PyOPIA version").classes(
+                "w-full"
+            )
             version_select.tooltip(
                 "Which PyOPIA version to use for this project - it'll keep using this same version "
                 "for consistency, even after newer ones become available"
             )
+            nst_note = ui.label(
+                "The pyopia-nst build includes changes of its own (for example to hologram focusing), so its "
+                "results can differ from the upstream PyOPIA releases and aren't directly comparable with them."
+            ).classes("text-sm text-gray-500")
+            nst_note.bind_visibility_from(version_select, "value", backward=lambda v: v == docker_client.NST_VERSION)
         holo_unavailable = ui.label(
             f"Holographic example data needs PyOPIA {docker_client.MIN_RECENT_CLI_VERSION} or newer, "
             "which isn't available here."
@@ -280,7 +295,8 @@ async def _confirm_create(project_dir: Path) -> tuple[bool, str | None, str]:
             if version_select:
                 options = [v for v in versions if not holo or docker_client.supports_recent_cli(v)]
                 version_select.set_options(
-                    options, value=version_select.value if version_select.value in options else (options or [None])[0]
+                    version_labels(options),
+                    value=version_select.value if version_select.value in options else (options or [None])[0],
                 )
                 effective_version = version_select.value
             else:
@@ -386,7 +402,9 @@ async def _choose_version(versions: list[str]) -> str | None:
             "This project has no processed results yet, so there's nothing to stay consistent "
             "with - pick a version now and it'll keep using this same one from here on."
         ).classes("text-sm text-gray-500")
-        version_select = ui.select(versions, value=versions[0], label="PyOPIA version").classes("w-full")
+        version_select = ui.select(version_labels(versions), value=versions[0], label="PyOPIA version").classes(
+            "w-full"
+        )
         with ui.row().classes("w-full justify-end"):
             ui.button("Cancel", on_click=lambda: dialog.submit(None))
             ui.button("Use this version", on_click=lambda: dialog.submit(version_select.value))
@@ -749,6 +767,13 @@ def index() -> None:
         set_status(message, busy=False)
         ui.notify(message, type="negative")
 
+    async def upstream_versions_for(pinned: str) -> list[str]:
+        """The upstream releases to check `pinned` against - none for the pyopia-nst build,
+        which isn't published there (so it's never "no longer available" or "behind")."""
+        if pinned == docker_client.NST_VERSION:
+            return []
+        return await nicegui_run.io_bound(docker_client.list_available_versions)
+
     async def resolve_run_image(project_dir: Path) -> str | None:
         """Which PyOPIA image to process `project_dir` with, or None if the user cancelled.
 
@@ -765,7 +790,7 @@ def index() -> None:
             return docker_client.PYOPIA_IMAGE
         pinned = await nicegui_run.io_bound(docker_client.read_pinned_version, project_dir)
         if pinned:
-            available = await nicegui_run.io_bound(docker_client.list_available_versions)
+            available = await upstream_versions_for(pinned)
             if available and pinned not in available:
                 suggested = docker_client.nearest_available_version(pinned, available)
                 if not await _confirm_version_substitution(pinned, suggested):
@@ -781,7 +806,7 @@ def index() -> None:
         versions = await nicegui_run.io_bound(docker_client.list_available_versions)
         if not versions:
             return docker_client.PYOPIA_IMAGE
-        chosen = await _choose_version(versions)
+        chosen = await _choose_version([docker_client.NST_VERSION, *versions])
         if chosen:
             chosen_versions_this_session[str(project_dir)] = chosen
         return docker_client.image_for_version(chosen) if chosen else None
@@ -796,7 +821,7 @@ def index() -> None:
             return docker_client.PYOPIA_IMAGE
         pinned = await nicegui_run.io_bound(docker_client.read_pinned_version, project_dir)
         if pinned:
-            available = await nicegui_run.io_bound(docker_client.list_available_versions)
+            available = await upstream_versions_for(pinned)
             if available and pinned not in available:
                 suggested = docker_client.nearest_available_version(pinned, available)
                 if not await _confirm_version_substitution(pinned, suggested):
@@ -830,7 +855,8 @@ def index() -> None:
         with results_container:
             pinned = await nicegui_run.io_bound(docker_client.read_pinned_version, project_dir)
             if pinned:
-                ui.label(f"Project {project_dir} processed with PyOPIA v{pinned}").classes(
+                nst_suffix = " (pyopia-nst build)" if pinned == docker_client.NST_VERSION else ""
+                ui.label(f"Project {project_dir} processed with PyOPIA v{pinned}{nst_suffix}").classes(
                     "font-mono text-sm text-gray-500 break-all"
                 )
 
@@ -2138,7 +2164,12 @@ def index() -> None:
             run_config = await nicegui_run.io_bound(docker_client.load_config, project_dir)
         except (OSError, tomllib.TOMLDecodeError):
             run_config = None
-        classifier_problem = docker_client.classifier_problem(run_config) if run_config else None
+        classifier_problem = (
+            docker_client.classifier_problem(run_config)
+            or docker_client.centred_background_problem(run_config, num_chunks)
+            if run_config
+            else None
+        )
         if classifier_problem:
             ui.notify(f"{classifier_problem} - processing not started.", type="negative", multi_line=True)
             set_status("Ready", busy=False)

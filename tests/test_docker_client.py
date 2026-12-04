@@ -425,6 +425,21 @@ def test_image_for_version_ignores_version_when_overridden(monkeypatch: pytest.M
     assert docker_client.image_for_version("9.16.20") == "ghcr.io/sintef/pyopia:latest"
 
 
+def test_image_for_version_runs_the_pinned_nst_build_by_tag_and_digest() -> None:
+    image = docker_client.image_for_version(docker_client.NST_VERSION)
+
+    assert image.startswith("ghcr.io/nimmo-smith-technologies/pyopia-nst:2.20.0.6@sha256:")
+    assert docker_client.image_version(image) == "2.20.0.6"
+
+
+def test_centred_background_problem_only_when_enabled_with_several_processors() -> None:
+    config = {"steps": {"background": {"pipeline_class": "pyopia.background.CorrectBackgroundCentred"}}}
+
+    assert "background" in docker_client.centred_background_problem(config, 2)
+    assert docker_client.centred_background_problem(config, 1) is None
+    assert docker_client.centred_background_problem({"steps": {"background": {"pipeline_class": "x.Y"}}}, 4) is None
+
+
 def test_docker_limits_reads_cpus_and_memory_from_docker_info(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
         assert command[:2] == ["docker", "info"]

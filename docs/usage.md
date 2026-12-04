@@ -43,7 +43,9 @@ tabs - each one only usable once it's actually relevant:
    processor - a note under the setting shows both limits), and caps the processing container at 80% of Docker's CPUs and memory with no
    swap, so a run that outgrows them can't take the whole computer down. A run that
    goes quiet for ten minutes is stopped, and the usual cause is a worker running
-   out of memory - try fewer processors.
+   out of memory - try fewer processors. The centred background step (available in the
+   pyopia-nst build, see below) only works with one processor, so pyopia-gui won't start
+   a run with more than one while it's switched on.
 6. **Results** - becomes available once that project actually has results (a
    processed stats file). If you point pyopia-gui at an already-processed project,
    it jumps here automatically and shows whatever's already there - see
@@ -271,6 +273,18 @@ To deliberately switch a project to a different version, move or delete its exis
 results (the `...-STATS.nc` file named in `config.toml`'s `output_datafile`) before
 clicking **Run processing** again - with no existing results to stay consistent
 with, pyopia-gui asks you to choose a version again.
+
+### The pyopia-nst build
+
+Besides PyOPIA's own releases, the version list starts with an extra entry, marked
+**(pyopia-nst build)**, which is the default: a build of PyOPIA from Nimmo Smith Technologies with changes of
+its own (for example to how holograms are focused, plus a centred background step). Its
+results can differ from the upstream releases - particle sizes and counts from holograms
+especially - so don't compare them directly with a project processed with an upstream
+version. pyopia-gui records which one a project used the same way as any other version
+(the Results tab says "pyopia-nst build"), and keeps using it for that project. The
+build is a fixed release chosen by each pyopia-gui release, and it isn't offered while
+the list of upstream versions can't be reached.
 
 ## If something goes wrong
 

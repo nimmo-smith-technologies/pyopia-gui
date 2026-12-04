@@ -43,7 +43,21 @@ def image_for_version(version: str | None) -> str:
         return override
     if not version:
         return PYOPIA_IMAGE
+    if version == NST_VERSION:
+        return NST_IMAGE
     return f"ghcr.io/{_OFFICIAL_REPO}:v{version}"
+
+
+# The pyopia-nst build: PyOPIA plus changes of its own (for example to hologram focusing, so its
+# hologram sizes and counts differ from the upstream releases). One fixed release, pinned by tag
+# and digest so a re-pushed tag can't change what runs; its four-part version is what a project's
+# stats file records, which is how image_for_version finds the image again. The digest is of the
+# multi-platform index, so Docker pulls the amd64 or arm64 image to suit the machine. Bumping it is a GUI release.
+NST_VERSION = "2.20.0.6"
+NST_IMAGE = (
+    f"ghcr.io/nimmo-smith-technologies/pyopia-nst:{NST_VERSION}"
+    "@sha256:64a18d2d8af42f34cd3c916a81f29e75cbbf4a65ef9564a85abaed6eaf48c1e7"
+)
 
 
 # PyOPIA 2.18.0 added `process --progress-file`, `summary-stats`, `make-montage-scaled`, and
@@ -54,7 +68,7 @@ MIN_RECENT_CLI_VERSION = "2.18.0"
 def image_version(image: str) -> str | None:
     """The bare PyOPIA version an image reference pins (`...:v2.17.0` -> "2.17.0"), or None
     for a floating tag like `:latest`, or anything else that isn't a version."""
-    tag = image.rpartition(":")[2]
+    tag = image.partition("@")[0].rpartition(":")[2]
     try:
         _version_tuple(tag)
     except ValueError:
@@ -810,6 +824,28 @@ def classifier_problem(config: dict) -> str | None:
                     f"The {name} step has no model_path. Set it on the Configuration tab, or switch the "
                     "step off there if you don't want particles classified."
                 )
+    return None
+
+
+_CENTRED_BACKGROUND_CLASS = "pyopia.background.CorrectBackgroundCentred"
+
+
+def centred_background_problem(config: dict, num_chunks: int) -> str | None:
+    """A plain-language explanation if the centred-background step is enabled and more than one
+    processor is chosen, else None.
+
+    With `--num-chunks N` each chunk gets extra background files, so that step would write
+    statistics for them again in every chunk.
+    """
+    steps = config.get("steps")
+    if num_chunks <= 1 or not isinstance(steps, dict):
+        return None
+    for name, step in steps.items():
+        if isinstance(step, dict) and step.get("pipeline_class") == _CENTRED_BACKGROUND_CLASS:
+            return (
+                f"The {name} step (centred background) only works with one processor. Set processors to 1, "
+                "or switch the step off on the Configuration tab."
+            )
     return None
 
 
