@@ -2,7 +2,7 @@
 
 pyopia-gui is a graphical front end for [PyOPIA](https://github.com/SINTEF/pyopia), a
 toolbox for processing particle images from ocean instruments (SilCam, holographic
-imaging, UVP). It runs PyOPIA's own Docker image for you and shows you the results,
+imaging, UVP). It runs PyOPIA in Docker for you and shows you the results,
 without needing to work with config files or a command line. This page covers getting
 it installed and running - see [Using pyopia-gui](usage.md) for what to do once it's up.
 
@@ -10,7 +10,7 @@ it installed and running - see [Using pyopia-gui](usage.md) for what to do once 
 
 Whichever way you get pyopia-gui running (see below), you'll need
 **[Docker](https://docs.docker.com/get-started/get-docker/)** installed and running -
-pyopia-gui uses PyOPIA's own Docker image to do the actual image processing. If it
+pyopia-gui runs PyOPIA in a Docker container to do the actual image processing. If it
 isn't installed or running, pyopia-gui tells you exactly what to do the first time you
 open it - see [Docker isn't ready yet](#docker-isnt-ready-yet) below.
 
@@ -32,6 +32,14 @@ system:
   fails to open with a `qt.qpa.plugin: Could not load the Qt platform plugin "xcb"`
   error, install `libxcb-cursor0` (e.g. `sudo apt install libxcb-cursor0` on
   Debian/Ubuntu-based distros).
+
+!!! note "Your computer may warn you the first time you open it"
+    The downloads aren't signed with a developer certificate, so Windows and macOS may
+    warn about an unknown developer. On **Windows**, if "Windows protected your PC"
+    appears, click **More info**, then **Run anyway**. On a **Mac**, if it says the app
+    can't be opened, go to **System Settings → Privacy & Security**, find the message
+    about pyopia-gui near the bottom, and click **Open Anyway**. If you'd rather not,
+    [Option B](#option-b-run-from-source) avoids this.
 
 !!! note "The downloadable app is the newer way to run it"
     The downloadable app is newer and less tested than running from source - if you hit

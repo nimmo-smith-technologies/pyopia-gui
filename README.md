@@ -11,13 +11,21 @@ jobs, without needing to work directly with config files and the command line.
 > configure processing, preview its effect on a single image, run it, and
 > review results. Bug reports and feedback are very welcome.
 
+![The pyopia-gui Results tab, showing a montage of particles found in the SilCam example project](docs/images/pyopia-gui-results.png)
+
 ## What this is (and isn't)
 
 `pyopia-gui` is a client that orchestrates PyOPIA - it launches and monitors
-PyOPIA processing runs (via PyOPIA's own Docker image) and helps visualise the
+PyOPIA processing runs (in a Docker container of PyOPIA) and helps visualise the
 results. It is not a fork or reimplementation of PyOPIA itself; PyOPIA remains
 the processing engine, developed and maintained at
 [SINTEF/pyopia](https://github.com/SINTEF/pyopia).
+
+Each project can run with any PyOPIA release, or with the **pyopia-nst build**, which
+is the default for new projects: a build of PyOPIA from Nimmo Smith Technologies with
+changes of its own (for example to how holograms are focused), so its hologram results
+differ from the upstream releases. See the
+[usage guide](docs/usage.md#the-pyopia-nst-build).
 
 ## Getting started
 
@@ -27,7 +35,7 @@ walks through downloading a ready-to-run copy. The steps below are for running (
 developing) pyopia-gui from source.
 
 Requires [uv](https://docs.astral.sh/uv/) and [Docker](https://docs.docker.com/get-docker/)
-(pyopia-gui orchestrates PyOPIA's own Docker image to run processing).
+(pyopia-gui runs PyOPIA in a Docker container to do the processing).
 
 ```bash
 uv sync --group dev --group docs   # install dependencies
@@ -37,8 +45,9 @@ uv run ruff check .                # lint
 uv run mkdocs serve                # preview the docs locally
 ```
 
-> **Note:** pyopia-gui uses PyOPIA's own official image by default. Override it with
-> `PYOPIA_GUI_DOCKER_IMAGE` to pin an exact tag, or point at one you've built yourself:
+> **Note:** each project runs the PyOPIA version you choose for it (the pyopia-nst build
+> by default). Set `PYOPIA_GUI_DOCKER_IMAGE` to override that and use one image for
+> everything, such as an exact tag or one you've built yourself:
 > ```bash
 > PYOPIA_GUI_DOCKER_IMAGE=ghcr.io/sintef/pyopia:v2.17.0 uv run pyopia-gui
 > ```
