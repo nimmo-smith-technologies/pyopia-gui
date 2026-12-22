@@ -53,10 +53,10 @@ def image_for_version(version: str | None) -> str:
 # and digest so a re-pushed tag can't change what runs; its four-part version is what a project's
 # stats file records, which is how image_for_version finds the image again. The digest is of the
 # multi-platform index, so Docker pulls the amd64 or arm64 image to suit the machine. Bumping it is a GUI release.
-NST_VERSION = "2.20.0.6"
+NST_VERSION = "2.20.0.7"
 NST_IMAGE = (
     f"ghcr.io/nimmo-smith-technologies/pyopia-nst:{NST_VERSION}"
-    "@sha256:64a18d2d8af42f34cd3c916a81f29e75cbbf4a65ef9564a85abaed6eaf48c1e7"
+    "@sha256:92f953071fe6d2d1351e62cfa4618fdb0ddbd6a2b302180e70a6e15da4fa87c7"
 )
 
 

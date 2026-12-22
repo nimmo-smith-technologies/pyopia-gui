@@ -411,8 +411,8 @@ def test_image_for_version_ignores_version_when_overridden(monkeypatch: pytest.M
 def test_image_for_version_runs_the_pinned_nst_build_by_tag_and_digest() -> None:
     image = docker_client.image_for_version(docker_client.NST_VERSION)
 
-    assert image.startswith("ghcr.io/nimmo-smith-technologies/pyopia-nst:2.20.0.6@sha256:")
-    assert docker_client.image_version(image) == "2.20.0.6"
+    assert image.startswith("ghcr.io/nimmo-smith-technologies/pyopia-nst:2.20.0.7@sha256:")
+    assert docker_client.image_version(image) == "2.20.0.7"
 
 
 def test_centred_background_problem_only_when_enabled_with_several_processors() -> None:
