@@ -415,6 +415,13 @@ def test_image_for_version_runs_the_pinned_nst_build_by_tag_and_digest() -> None
     assert docker_client.image_version(image) == "2.20.0.7"
 
 
+def test_image_for_version_still_runs_an_earlier_nst_build_for_its_projects() -> None:
+    image = docker_client.image_for_version("2.20.0.6")
+
+    assert image.startswith("ghcr.io/nimmo-smith-technologies/pyopia-nst:2.20.0.6@sha256:64a18d2d")
+    assert image != docker_client.NST_IMAGE
+
+
 def test_centred_background_problem_only_when_enabled_with_several_processors() -> None:
     config = {"steps": {"background": {"pipeline_class": "pyopia.background.CorrectBackgroundCentred"}}}
 

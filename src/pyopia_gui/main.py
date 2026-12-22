@@ -226,7 +226,7 @@ async def _confirm_generate_config(project_dir: Path, config: dict) -> tuple[boo
 
 def version_labels(options: list[str]) -> dict[str, str]:
     """Picker labels for PyOPIA versions, marking the pyopia-nst build."""
-    return {v: f"{v} (pyopia-nst build)" if v == docker_client.NST_VERSION else v for v in options}
+    return {v: f"{v} (pyopia-nst build)" if v in docker_client.NST_BUILDS else v for v in options}
 
 
 async def _confirm_create(project_dir: Path) -> tuple[bool, str | None, str]:
@@ -793,7 +793,7 @@ def index() -> None:
     async def upstream_versions_for(pinned: str) -> list[str]:
         """The upstream releases to check `pinned` against - none for the pyopia-nst build,
         which isn't published there (so it's never "no longer available" or "behind")."""
-        if pinned == docker_client.NST_VERSION:
+        if pinned in docker_client.NST_BUILDS:
             return []
         return await nicegui_run.io_bound(docker_client.list_available_versions)
 
@@ -883,7 +883,7 @@ def index() -> None:
         with results_container:
             pinned = await nicegui_run.io_bound(docker_client.read_pinned_version, project_dir)
             if pinned:
-                nst_suffix = " (pyopia-nst build)" if pinned == docker_client.NST_VERSION else ""
+                nst_suffix = " (pyopia-nst build)" if pinned in docker_client.NST_BUILDS else ""
                 ui.label(f"Project {project_dir} processed with PyOPIA v{pinned}{nst_suffix}").classes(
                     "font-mono text-sm text-gray-500 break-all"
                 )

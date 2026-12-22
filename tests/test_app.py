@@ -3437,6 +3437,9 @@ def test_version_note_says_which_version_is_used_and_how_to_change_it() -> None:
     nst = _version_note(docker_client.NST_VERSION, None, "processed/demo-STATS.nc")
     assert f"v{docker_client.NST_VERSION} (pyopia-nst build)" in nst
 
+    earlier_nst = _version_note("2.20.0.6", None, "processed/demo-STATS.nc")
+    assert "v2.20.0.6 (pyopia-nst build)" in earlier_nst
+
     # Nothing processed yet: the version is the session's choice, and there's no output to move.
     chosen = _version_note(None, "2.18.0", "processed/demo-STATS.nc")
     assert "will use PyOPIA v2.18.0" in chosen

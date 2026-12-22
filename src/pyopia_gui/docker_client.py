@@ -43,21 +43,30 @@ def image_for_version(version: str | None) -> str:
         return override
     if not version:
         return PYOPIA_IMAGE
-    if version == NST_VERSION:
-        return NST_IMAGE
+    if version in NST_BUILDS:
+        return NST_BUILDS[version]
     return f"ghcr.io/{_OFFICIAL_REPO}:v{version}"
 
 
-# The pyopia-nst build: PyOPIA plus changes of its own (for example to hologram focusing, so its
-# hologram sizes and counts differ from the upstream releases). One fixed release, pinned by tag
-# and digest so a re-pushed tag can't change what runs; its four-part version is what a project's
-# stats file records, which is how image_for_version finds the image again. The digest is of the
-# multi-platform index, so Docker pulls the amd64 or arm64 image to suit the machine. Bumping it is a GUI release.
+# The pyopia-nst builds: PyOPIA plus changes of its own (for example to hologram focusing, so its
+# hologram sizes and counts differ from the upstream releases). Each is pinned by tag and digest so
+# a re-pushed tag can't change what runs; its four-part version is what a project's stats file
+# records, which is how image_for_version finds the image again. The digests are of the
+# multi-platform index, so Docker pulls the amd64 or arm64 image to suit the machine. Builds
+# stay listed after they are superseded, so a project keeps the one that processed it;
+# NST_VERSION is the one offered to new projects, and bumping it is a GUI release.
+NST_BUILDS = {
+    "2.20.0.6": (
+        "ghcr.io/nimmo-smith-technologies/pyopia-nst:2.20.0.6"
+        "@sha256:64a18d2d8af42f34cd3c916a81f29e75cbbf4a65ef9564a85abaed6eaf48c1e7"
+    ),
+    "2.20.0.7": (
+        "ghcr.io/nimmo-smith-technologies/pyopia-nst:2.20.0.7"
+        "@sha256:92f953071fe6d2d1351e62cfa4618fdb0ddbd6a2b302180e70a6e15da4fa87c7"
+    ),
+}
 NST_VERSION = "2.20.0.7"
-NST_IMAGE = (
-    f"ghcr.io/nimmo-smith-technologies/pyopia-nst:{NST_VERSION}"
-    "@sha256:92f953071fe6d2d1351e62cfa4618fdb0ddbd6a2b302180e70a6e15da4fa87c7"
-)
+NST_IMAGE = NST_BUILDS[NST_VERSION]
 
 
 # PyOPIA 2.18.0 added `process --progress-file`, `summary-stats`, `make-montage-scaled`, and
